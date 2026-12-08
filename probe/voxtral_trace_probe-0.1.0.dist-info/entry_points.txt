@@ -1,0 +1,2 @@
+[vllm.general_plugins]
+voxtral_trace_probe = voxtral_trace_probe:register
