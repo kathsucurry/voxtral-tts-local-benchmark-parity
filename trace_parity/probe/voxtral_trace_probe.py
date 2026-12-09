@@ -242,7 +242,7 @@ def _tag(info) -> tuple[str, str, str] | None:
     ``info`` is one entry of ``model_intermediate_buffer``. The tags come from
     ``parity_run`` and ``parity_prompt_id`` in its sampling params' extra args.
     """
-    extra_args =getattr(info.get("sampling_params"), "extra_args", None) or {}
+    extra_args = getattr(info.get("sampling_params"), "extra_args", None) or {}
     if "parity_run" not in extra_args:
         return None
     return extra_args["parity_run"], extra_args["parity_prompt_id"], info["req_id"]

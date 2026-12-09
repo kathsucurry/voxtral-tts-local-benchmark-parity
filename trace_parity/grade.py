@@ -67,6 +67,7 @@ def compare(ref: list[dict], got: list[dict], top_k: int) -> dict:
       acoustic codes differ, or None.
     """
     ref_tokens =[frame["semantic"] for frame in ref]
+    print(ref_tokens)
     got_tokens = [frame["semantic"] for frame in got]
     mismatch = next(
         (i for i, (a, b) in enumerate(zip_longest(ref_tokens, got_tokens)) if a != b),
@@ -83,6 +84,7 @@ def compare(ref: list[dict], got: list[dict], top_k: int) -> dict:
         ref_top = ref[mismatch]["top_ids"][:top_k]
         got_top = got[mismatch]["top_ids"][:top_k]
         compatible = ref_tokens[mismatch] in got_top and got_tokens[mismatch] in ref_top
+        print(mismatch)
         result["status"] = "TOP_K_MATCH" if compatible else "FAIL"
 
     # Acoustic codes on frames both sides decoded from the same semantic token.

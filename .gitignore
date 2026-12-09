@@ -1,8 +1,8 @@
-# Run outputs: probe traces (traces-cuda/, traces-mps/, or any VOXTRAL_TRACE_DIR)
-traces-*/
-trace-*.jsonl
+# Run outputs: probe traces, WAVs, benchmark JSON
+runs/
 
-# Audio saved by send_requests.py --audio-dir
+# Same outputs written outside runs/
+trace-*.jsonl
 *.wav
 
 # Python
@@ -11,3 +11,5 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+.vscode/

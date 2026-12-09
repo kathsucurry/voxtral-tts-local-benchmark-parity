@@ -1,8 +1,19 @@
-# Voxtral-TTS trace parity: CUDA reference vs vllm-metal MPS
+# Voxtral-TTS on vllm-metal MPS: parity and benchmark harness
 
 Local harness. Keep it out of the PR; report only the results.
 
-| File | Purpose |
+```
+trace_parity/         CUDA reference vs MPS, frame by frame (semantic tokens, acoustic codes)
+streaming_parity.py   streamed vs non-streamed audio, byte for byte
+bench.py              streaming latency and real-time-factor benchmark
+runs/                 run outputs, ignored by git: traces, WAVs, benchmark JSON
+```
+
+Below, `H` is this directory. Every server listens on `127.0.0.1:8091`.
+
+## Trace parity: CUDA reference vs MPS
+
+| File in `trace_parity/` | Purpose |
 |---|---|
 | `probe/` | vLLM general plugin. Found through `PYTHONPATH`; active only when `VOXTRAL_TRACE_DIR` is set. Seeds acoustic noise on CPU and writes one JSON line per request per frame. |
 | `prompts.json` | 24 prompts: 8 preset voices × 3 texts (EN, FR, DE, ES, IT), each with its own `tts_local_seed` |
@@ -11,74 +22,82 @@ Local harness. Keep it out of the PR; report only the results.
 | `grade.py` | Grades target traces against a reference run |
 
 ```
-prompts.json ─► send_requests.py ─► server (stage-0 worker + probe) ─► traces-*/trace-<pid>.jsonl
-                                                                              │
-                                     grade.py (reference run vs target runs) ◄┘
+prompts.json ─► send_requests.py ─► server (stage-0 worker + probe) ─► runs/traces-*/trace-<pid>.jsonl
+                                                                                   │
+                                          grade.py (reference run vs target runs) ◄┘
 ```
 
-Below, `H` is this directory. Each server must receive only harness requests:
-the probe refuses to batch an untagged request with traced ones.
+Each server must receive only harness requests: the probe refuses to batch an
+untagged request with traced ones.
 
-## 1. Reference on the NVIDIA machine
+### 1. Reference on the NVIDIA machine
 
 ```bash
-PYTHONPATH=$H/probe VOXTRAL_TRACE_DIR=$H/traces-cuda \
+PYTHONPATH=$H/trace_parity/probe VOXTRAL_TRACE_DIR=$H/runs/traces-cuda \
 vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
-  --deploy-config $H/reference_deploy.yaml --host 127.0.0.1 --port 8091
+  --deploy-config $H/trace_parity/reference_deploy.yaml --host 127.0.0.1 --port 8091
 ```
 
 The server log should show `voxtral_trace_probe: patched ...` for both
 classes. Then, in another terminal:
 
 ```bash
-python $H/send_requests.py --run cuda-b1 --batch-size 1
-python $H/send_requests.py --run cuda-b1-repeat --batch-size 1
+python $H/trace_parity/send_requests.py --run cuda-b1 --batch-size 1
+python $H/trace_parity/send_requests.py --run cuda-b1-repeat --batch-size 1
 ```
 
-Copy `traces-cuda/` to `$H` on the Mac.
+Copy `runs/traces-cuda/` to `$H/runs/` on the Mac.
 
-## 2. Target on the Mac
+### 2. Target on the Mac
 
 From the vllm-metal checkout:
 
 ```bash
 VLLM_METAL_BACKEND=mps PYTORCH_ENABLE_MPS_FALLBACK=0 \
-PYTHONPATH=$H/probe VOXTRAL_TRACE_DIR=$H/traces-mps \
+PYTHONPATH=$H/trace_parity/probe VOXTRAL_TRACE_DIR=$H/runs/traces-mps \
 vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
   --deploy-config vllm_metal/pytorch_backend/deploy/voxtral_tts_mps.yaml \
   --host 127.0.0.1 --port 8091
 ```
 
 ```bash
-python $H/send_requests.py --run mps-b1 --batch-size 1
-python $H/send_requests.py --run mps-b1-repeat --batch-size 1
-python $H/send_requests.py --run mps-b3 --batch-size 3
+python $H/trace_parity/send_requests.py --run mps-b1 --batch-size 1
+python $H/trace_parity/send_requests.py --run mps-b1-repeat --batch-size 1
+python $H/trace_parity/send_requests.py --run mps-b4 --batch-size 4
+python $H/trace_parity/send_requests.py --run mps-b8 --batch-size 8
 ```
 
 Use a new `--run` name for every run; the grader rejects a run name traced
 twice. For a quick smoke test, add `--limit 3` to both the client and grader.
-Add `--audio-dir DIR` to the client to listen to the outputs.
+Add `--audio-dir $H/runs/audio-<run>` to the client to listen to the outputs.
 
-## 3. Grade
+### 3. Grade
 
 Check that each side repeats itself first. Expect all EXACT and 100% equal
 acoustic codes; anything else means seeding or tracing is broken.
 
 ```bash
-python $H/grade.py $H/traces-cuda --reference cuda-b1 --targets cuda-b1-repeat
-python $H/grade.py $H/traces-mps --reference mps-b1 --targets mps-b1-repeat
+python $H/trace_parity/grade.py $H/runs/traces-cuda --reference cuda-b1 --targets cuda-b1-repeat
+python $H/trace_parity/grade.py $H/runs/traces-mps --reference mps-b1 --targets mps-b1-repeat
 ```
 
 Then the real comparison:
 
 ```bash
-python $H/grade.py $H/traces-cuda $H/traces-mps --reference cuda-b1 --targets mps-b1 mps-b3
+python $H/trace_parity/grade.py $H/runs/traces-cuda $H/runs/traces-mps \
+  --reference cuda-b1 --targets mps-b1 mps-b4 mps-b8
+```
+
+If B=4 or B=8 fails but B=1 passes, grade batching alone on one device:
+
+```bash
+python $H/trace_parity/grade.py $H/runs/traces-mps --reference mps-b1 --targets mps-b4 mps-b8
 ```
 
 The output is Markdown and ends with a one-line summary; the exit status is 1 on
 any FAIL or missing trace.
 
-## Reading the results
+### Reading the results
 
 - **Semantic grade** (the headline): EXACT, or TOP_K_MATCH when each side's
   token is in the other's top-5 at the first differing frame (the probe records
@@ -90,11 +109,57 @@ any FAIL or missing trace.
 - Each frame's codes are fed back as the next input, so an early acoustic flip
   can cause a later semantic difference. For a FAIL, compare "First acoustic
   difference" with the semantic frame and the logit gaps in the details.
-- **Batch share** for `mps-b3` should show most frames decoded with 2 or 3
-  requests; if it is mostly 1, the requests did not overlap.
+- **Batch share** for `mps-b4` and `mps-b8` should show most frames decoded
+  with several requests; if it is mostly 1, the requests did not overlap.
 
 PR line, filled in from the summary:
 
 > Fresh CUDA/MPS semantic trace parity for 8 preset voices (24 prompts; EN, FR,
-> DE, ES, IT) at B=1/3: X EXACT, Y TOP_K_MATCH, 0 FAIL. Acoustic codes on matched
+> DE, ES, IT) at B=1/4/8: X EXACT, Y TOP_K_MATCH, 0 FAIL. Acoustic codes on matched
 > frames: A% equal, B% off by one level, none further.
+
+## Streaming parity and benchmark
+
+Neither script needs the probe. Start the MPS server as in step 2 of trace
+parity, but without `PYTHONPATH` and `VOXTRAL_TRACE_DIR`.
+
+### Streaming parity: streamed vs non-streamed audio
+
+`fetch` sends each of 11 sentences three ways with the same `seed`: a plain WAV
+response (the reference), a raw PCM stream (`stream_format: audio`), and SSE
+`speech.audio.delta` events. An explicit seed makes each request run alone and
+byte-reproducible, so all three should be IDENTICAL. It saves every WAV and
+exits 1 on any difference.
+
+```bash
+python $H/streaming_parity.py fetch --out-dir $H/runs/streaming-chunked
+```
+
+`compare` checks the `full_*.wav` files of two `fetch` runs against each other,
+for example the normal chunked decoding profile against one that decodes the
+whole utterance at once (restart the server between the two runs). It prints the
+chunk boundary times to check differences against and always exits 0.
+
+```bash
+python $H/streaming_parity.py fetch --out-dir $H/runs/streaming-oneshot
+python $H/streaming_parity.py compare $H/runs/streaming-chunked $H/runs/streaming-oneshot
+```
+
+Defaults: `--voice hi_female --seed 42`. Needs `httpx` and `numpy`.
+
+### Benchmark
+
+`bench.py` sends `rounds × voices` streaming requests the way
+`vllm bench serve --omni --backend openai-audio-speech` does, and reports the
+same metrics with the same formulas: TTFP, end-to-end latency, audio duration,
+RTF (below 1 is faster than real time), the worst playback underrun, and the
+share of requests whose underrun stays within `--underrun-threshold-s` (0.1 s).
+Each voice reads the same sentence in its own language, so per-voice numbers
+are comparable. Needs only `aiohttp` (installed with vllm).
+
+```bash
+python $H/bench.py --concurrency 4 --rounds 2 --result-json $H/runs/bench-c4.json
+```
+
+`--voices a,b` limits the voices (default: all from `/v1/audio/voices`);
+`--save-dir DIR` keeps the WAVs.
