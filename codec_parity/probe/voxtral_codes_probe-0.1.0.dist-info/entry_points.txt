@@ -1,0 +1,2 @@
+[vllm.general_plugins]
+voxtral_codes_probe = voxtral_codes_probe:register

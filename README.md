@@ -5,6 +5,7 @@ Local harness. Keep it out of the PR; report only the results.
 ```
 trace_parity/         CUDA reference vs MPS, frame by frame (semantic tokens, acoustic codes)
 inject_parity/        same, but every frame replays the reference's recorded LLM hidden state and noise
+codec_parity/         CUDA vs MPS audio tokenizer: the same recorded codes decoded to WAVs, sample by sample
 streaming_parity.py   streamed vs non-streamed audio, byte for byte
 bench.py              streaming latency and real-time-factor benchmark
 runs/                 run outputs, ignored by git: traces, WAVs, benchmark JSON
@@ -19,7 +20,7 @@ Below, `H` is this directory. Every server listens on `127.0.0.1:8091`.
 | `probe/` | vLLM general plugin. Found through `PYTHONPATH`; active only when `VOXTRAL_TRACE_DIR` is set. Seeds acoustic noise on CPU and writes one JSON line per request per frame. |
 | `prompts.json` | 24 prompts: 8 preset voices × 3 texts (EN, FR, DE, ES, IT), each with its own `tts_local_seed` |
 | `reference_deploy.yaml` | Upstream CUDA profile with stage-0 `enforce_eager: true` |
-| `send_requests.py` | Sends tagged requests, N at a time |
+| `send_requests.py` | Sends tagged requests, N at a time. `--record-inputs` also records each frame's `llm_hidden` and `noise` for inject_parity; it is off by default because they make the traces far larger. |
 | `grade.py` | Grades target traces against a reference run |
 
 ```
@@ -140,13 +141,14 @@ must receive only harness requests.
 
 ### 1. Record a reference with inputs
 
-The current trace_parity probe writes `llm_hidden` and `noise` into every
-record. Older traces lack them, so record a new run on the NVIDIA machine
-(step 1 of trace parity, new run name):
+Traces hold `llm_hidden` and `noise` only for runs sent with `--record-inputs`.
+Record one on the NVIDIA machine (step 1 of trace parity, new run name):
 
 ```bash
-python $H/trace_parity/send_requests.py --run cuda-b1-inputs --batch-size 1
+python $H/trace_parity/send_requests.py --run cuda-b1-inputs --batch-size 1 --record-inputs
 ```
+
+It also grades like any trace_parity run.
 
 ### 2. Replay it on both machines
 
@@ -213,6 +215,96 @@ The output is Markdown. The exit status is 1 on any DIFF or missing trace.
   backbone difference that trace_parity's divergences start from.
 - **Unmatched frames**: the target ended early. Past the end of the recording,
   the probe ends the request and records nothing.
+
+## Codec parity: same codes decoded on CUDA and MPS (codec_parity)
+
+Stage 1, the audio tokenizer, turns stage 0's codes into the waveform. The
+codec probe makes stage 0 emit, frame by frame, the codes recorded for the same
+prompt in an earlier run. Stage 1 then decodes identical codes on both machines,
+through the same chunked streaming path as any request, and the WAVs are
+compared sample by sample. Every trace record holds its frame's codes, so any
+trace_parity or inject_parity run can be decoded; no extra recording is needed.
+
+| File in `codec_parity/` | Purpose |
+|---|---|
+| `probe/` | vLLM general plugin. Active only when `VOXTRAL_CODES_SOURCES` (`:`-separated directories of trace files) is set. Replaces stage 0's output frames for tagged requests; untagged requests are left alone. |
+| `send_requests.py` | Sends `trace_parity/prompts.json`, tagged with `--codes-run`, the run to decode, and saves `<run>-<prompt id>.wav` to `--audio-dir` |
+| `compare.py` | Compares each target run's WAVs with a reference run's. Needs `numpy`. |
+
+Put only one probe directory on `PYTHONPATH`. Both deploy profiles decode in
+the same chunks (`codec_chunk_frames: 25`, `codec_chunk_frames_at_begin: 5`,
+`codec_left_context_frames: 25`); keep them equal, or chunking alone changes
+the audio.
+
+### 1. Decode on both machines
+
+On the NVIDIA machine, decode a run's codes twice; the second run is the
+determinism control:
+
+```bash
+PYTHONPATH=$H/codec_parity/probe VOXTRAL_CODES_SOURCES=$H/runs/traces-cuda \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config $H/trace_parity/reference_deploy.yaml --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/codec_parity/send_requests.py --run cuda-codes-cuda-b1 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-cuda
+python $H/codec_parity/send_requests.py --run cuda-codes-cuda-b1-repeat --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-cuda
+```
+
+On the Mac, with `runs/traces-cuda/` copied over:
+
+```bash
+VLLM_METAL_BACKEND=mps PYTORCH_ENABLE_MPS_FALLBACK=0 PYTHONPATH=$H/codec_parity/probe \
+VOXTRAL_CODES_SOURCES=$H/runs/traces-cuda \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config vllm_metal/pytorch_backend/deploy/voxtral_tts_mps.yaml \
+  --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/codec_parity/send_requests.py --run mps-codes-cuda-b1 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-mps
+python $H/codec_parity/send_requests.py --run mps-codes-cuda-b4 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-mps --batch-size 4
+```
+
+The server log shows `voxtral_codes_probe: loaded run ...` at the first request.
+The probe raises an error if the run is not in the sources or was traced more
+than once under that name. A request past the end of its recording, or for a
+prompt the run does not have, is ended on that step.
+
+### 2. Compare
+
+```bash
+python $H/codec_parity/compare.py $H/runs/codec-cuda \
+  --reference cuda-codes-cuda-b1 --targets cuda-codes-cuda-b1-repeat
+python $H/codec_parity/compare.py $H/runs/codec-cuda $H/runs/codec-mps \
+  --reference cuda-codes-cuda-b1 --targets mps-codes-cuda-b1 mps-codes-cuda-b4
+```
+
+The output is Markdown. The exit status is 1 on any DIFF or missing WAV.
+
+### Reading the results
+
+- **The CUDA repeat** should be all IDENTICAL. Otherwise CUDA's decoding is
+  not deterministic, and exact equality cannot be asked of MPS. If the recorded
+  run's audio was saved with trace_parity's `--audio-dir`, use that run as the
+  reference too. It was decoded from the same codes, so a CUDA replay that
+  differs from it means the replay itself is wrong.
+- **IDENTICAL**: same sample rate, same length, same 16-bit samples.
+  Otherwise **Differing samples**, **Max |Δ|** (in 16-bit steps) and the
+  lowest SNR say how far apart the two decodes are. WAVs are 16-bit, so float
+  differences under half a step do not show.
+- **Largest differences near** lists the 10 ms blocks with the largest
+  differences. With 80 ms frames, chunk boundaries fall at 0.4, 0.8, 1.2, 1.6
+  and 2.0 s, then every 2.0 s. Differences that cluster there point at how
+  chunks and their left context are decoded.
+- **Length mismatches** should not happen with identical codes; any is a bug.
+- **B=4** lets stage 1 batch chunks from several requests; compare it with B=1
+  to see whether batching changes the audio.
 
 ## Streaming parity and benchmark
 

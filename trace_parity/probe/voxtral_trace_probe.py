@@ -10,7 +10,10 @@ PYTHONPATH. It does nothing unless VOXTRAL_TRACE_DIR is set. Then it:
   ``$VOXTRAL_TRACE_DIR/trace-<pid>.jsonl``.
 
 Requests are tagged by ``extra_params.parity_run`` and
-``extra_params.parity_prompt_id``; untagged requests are not recorded.
+``extra_params.parity_prompt_id``; untagged requests are not recorded. A
+request that also sets ``extra_params.parity_record_inputs`` gets the acoustic
+transformer's inputs (``llm_hidden`` and ``noise``) in each of its records, for
+inject_parity. They are left out otherwise, as they make the traces far larger.
 """
 
 from __future__ import annotations
@@ -217,8 +220,9 @@ def _patch_tts(module) -> None:
 
         Writes nothing outside the ``audio_generation`` stage or when no request
         in the batch is tagged. Each record holds the request's tags, its step
-        number, the frame's semantic and acoustic codes, its end flag, the top
-        semantic logits, and its own row of the acoustic transformer's inputs
+        number, the frame's semantic and acoustic codes, its end flag and the top
+        semantic logits. For a request with ``parity_record_inputs``, it also
+        holds the request's own row of the acoustic transformer's inputs
         (``llm_hidden`` and ``noise``). Returns the original output unchanged.
 
         Raises RuntimeError if tagged and untagged requests share a batch, if the
@@ -248,26 +252,27 @@ def _patch_tts(module) -> None:
 
         if frames["noise"] is None:
             raise RuntimeError("voxtral_trace_probe: traced requests need extra_params.tts_local_seed")
-        hidden = frames["llm_hidden"].cpu().tolist()
-        noise = frames["noise"].cpu().tolist()
-        
-        for row, (run, prompt_id, req_id) in enumerate(tags):
-            _write(
-                {
-                    "run": run,
-                    "prompt_id": prompt_id,
-                    "req_id": req_id,
-                    "step": _steps[req_id],
-                    "rows": len(tags),
-                    "semantic": frames["codes"][row][0],
-                    "acoustic": frames["codes"][row][1:],
-                    "end": frames["end"][row],
-                    "top_ids": frames["top_ids"][row],
-                    "top_logits": frames["top_logits"][row],
-                    "noise": noise[row],
-                    "llm_hidden": hidden[row],
-                }
-            )
+        if any(record_inputs for *_, record_inputs in tags):
+            hidden = frames["llm_hidden"].cpu().tolist()
+            noise = frames["noise"].cpu().tolist()
+
+        for row, (run, prompt_id, req_id, record_inputs) in enumerate(tags):
+            record = {
+                "run": run,
+                "prompt_id": prompt_id,
+                "req_id": req_id,
+                "step": _steps[req_id],
+                "rows": len(tags),
+                "semantic": frames["codes"][row][0],
+                "acoustic": frames["codes"][row][1:],
+                "end": frames["end"][row],
+                "top_ids": frames["top_ids"][row],
+                "top_logits": frames["top_logits"][row],
+            }
+            if record_inputs:
+                record["noise"] = noise[row]
+                record["llm_hidden"] = hidden[row]
+            _write(record)
             _steps[req_id] += 1
         return output
 
@@ -278,16 +283,22 @@ def _patch_tts(module) -> None:
     logger.warning("voxtral_trace_probe: patched %s in pid %d", cls.__name__, os.getpid())
 
 
-def _tag(info) -> tuple[str, str, str] | None:
-    """Return a request's ``(run, prompt_id, req_id)``, or None if it is untagged.
+def _tag(info) -> tuple[str, str, str, bool] | None:
+    """Return a request's ``(run, prompt_id, req_id, record_inputs)``, or None if untagged.
 
     ``info`` is one entry of ``model_intermediate_buffer``. The tags come from
-    ``parity_run`` and ``parity_prompt_id`` in its sampling params' extra args.
+    ``parity_run``, ``parity_prompt_id`` and the optional
+    ``parity_record_inputs`` in its sampling params' extra args.
     """
     extra_args = getattr(info.get("sampling_params"), "extra_args", None) or {}
     if "parity_run" not in extra_args:
         return None
-    return extra_args["parity_run"], extra_args["parity_prompt_id"], info["req_id"]
+    return (
+        extra_args["parity_run"],
+        extra_args["parity_prompt_id"],
+        info["req_id"],
+        bool(extra_args.get("parity_record_inputs", False)),
+    )
 
 
 def _write(record: dict) -> None:

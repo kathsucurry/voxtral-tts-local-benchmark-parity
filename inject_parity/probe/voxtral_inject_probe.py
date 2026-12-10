@@ -14,7 +14,8 @@ each request tagged with ``extra_params.parity_inject_run``, it:
 
 Recorded runs are read from the ``trace-*.jsonl`` files in the directories
 listed in VOXTRAL_INJECT_SOURCES (separated by ``os.pathsep``). The records must
-include ``llm_hidden`` and ``noise``.
+include ``llm_hidden`` and ``noise``: record the run with
+``trace_parity/send_requests.py --record-inputs``.
 
 When a request runs past the end of its recorded run, there is nothing left to
 inject: the probe ends that request on that step and does not record the frame.
@@ -327,7 +328,7 @@ def _load(run: str) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
         if any(frame.get("llm_hidden") is None or frame.get("noise") is None for frame in frames):
             raise RuntimeError(
                 f"voxtral_inject_probe: {run} {prompt_id} has no llm_hidden or noise; "
-                "record it with the current trace_parity probe"
+                "record it with trace_parity/send_requests.py --record-inputs"
             )
         hidden = torch.tensor([frame["llm_hidden"] for frame in frames], dtype=torch.float32)
         noise = torch.tensor([frame["noise"] for frame in frames], dtype=torch.float32)

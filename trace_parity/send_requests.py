@@ -14,7 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
-def speak(base_url: str, prompt: dict, run: str, max_new_tokens: int, timeout: float) -> bytes:
+def speak(
+    base_url: str, prompt: dict, run: str, record_inputs: bool, max_new_tokens: int, timeout: float
+) -> bytes:
     body = {
         "input": prompt["text"],
         "voice": prompt["voice"],
@@ -27,6 +29,8 @@ def speak(base_url: str, prompt: dict, run: str, max_new_tokens: int, timeout: f
             "parity_prompt_id": prompt["id"],
         },
     }
+    if record_inputs:
+        body["extra_params"]["parity_record_inputs"] = True
     request = urllib.request.Request(
         f"{base_url}/v1/audio/speech",
         data=json.dumps(body).encode(),
@@ -49,6 +53,12 @@ def main() -> None:
     parser.add_argument("--max-new-tokens", type=int, default=2048)
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--audio-dir", type=Path, help="Also save each WAV here for listening")
+    parser.add_argument(
+        "--record-inputs",
+        action="store_true",
+        help="Also record each frame's llm_hidden and noise, which inject_parity replays. "
+        "Off by default: they make the traces far larger.",
+    )
     args = parser.parse_args()
     if args.batch_size < 1:
         parser.error("--batch-size must be positive")
@@ -61,7 +71,9 @@ def main() -> None:
         for start in range(0, len(prompts), args.batch_size):
             group = prompts[start : start + args.batch_size]
             audio = pool.map(
-                lambda prompt: speak(args.base_url, prompt, args.run, args.max_new_tokens, args.timeout),
+                lambda prompt: speak(
+                    args.base_url, prompt, args.run, args.record_inputs, args.max_new_tokens, args.timeout
+                ),
                 group,
             )
             for prompt, wav in zip(group, audio, strict=True):
