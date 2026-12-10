@@ -10,7 +10,9 @@ each request tagged with ``extra_params.parity_inject_run``, it:
   trace_parity probe recorded at step N for the same prompt in that run;
 - appends one JSON line per tagged request per frame to
   ``$VOXTRAL_INJECT_TRACE_DIR/inject-<pid>.jsonl``, in the trace_parity record
-  format plus ``inject_run`` and ``hidden_max_abs_diff``.
+  format plus ``inject_run`` and how far this server's own LLM hidden state is
+  from the injected one: ``hidden_max_abs_diff``, ``hidden_rel_l2`` and
+  ``hidden_cosine``.
 
 Recorded runs are read from the ``trace-*.jsonl`` files in the directories
 listed in VOXTRAL_INJECT_SOURCES (separated by ``os.pathsep``). The records must
@@ -122,8 +124,9 @@ def _patch_generation(module) -> None:
 
     When ``_plan`` is set, the wrapper builds the batch's ``llm_hidden`` and
     ``noise`` from it, runs ``forward()`` on them, and stores the frame's codes,
-    end flags, top ``TOP_K`` semantic logits and the distance between this
-    server's own ``llm_hidden`` and the injected one in ``_step_frames``. When
+    end flags, top ``TOP_K`` semantic logits and how far this server's own
+    ``llm_hidden`` is from the injected one (largest absolute difference,
+    relative L2 error and cosine similarity) in ``_step_frames``. When
     ``_plan`` is None, it runs ``forward()`` unchanged. Patching a second time
     does nothing.
     """
@@ -177,12 +180,16 @@ def _patch_generation(module) -> None:
                 # forward() writes this frame for an end-of-audio semantic code.
                 codes[row, 0] = self._end_audio_token_id
                 codes[row, 1:] = self._empty_audio_token_id + num_special
+        # Whole-vector measures in float64, so a cosine near 1 keeps its digits.
+        own, recorded = own_hidden.double(), recorded_hidden.double()
         _step_frames = {
             "codes": codes.tolist(),
             "end": (codes[:, 0] == self._end_audio_token_id).tolist(),
             "top_ids": top.indices.tolist(),
             "top_logits": top.values.tolist(),
             "hidden_max_abs_diff": (own_hidden - recorded_hidden).abs().amax(dim=-1).tolist(),
+            "hidden_rel_l2": ((own - recorded).norm(dim=-1) / recorded.norm(dim=-1)).tolist(),
+            "hidden_cosine": torch.nn.functional.cosine_similarity(own, recorded, dim=-1).tolist(),
         }
         return codes
 
@@ -209,9 +216,10 @@ def _patch_tts(module) -> None:
         Changes nothing outside the ``audio_generation`` stage or when no request
         in the batch is tagged. Each record holds the request's tags, the run it
         replays, its step number, the frame's semantic and acoustic codes, its
-        end flag, the top semantic logits, and the largest absolute difference
-        between this server's own LLM hidden state and the injected one. Frames
-        past the end of the recording are not written.
+        end flag, the top semantic logits, and the largest absolute difference,
+        relative L2 error and cosine similarity between this server's own LLM
+        hidden state and the injected one. Frames past the end of the recording
+        are not written.
 
         Raises RuntimeError if tagged and untagged requests share a batch, if the
         acoustic transformer runs as a CUDA graph or did not run in Python this
@@ -257,6 +265,8 @@ def _patch_tts(module) -> None:
                         "top_ids": frames["top_ids"][row],
                         "top_logits": frames["top_logits"][row],
                         "hidden_max_abs_diff": frames["hidden_max_abs_diff"][row],
+                        "hidden_rel_l2": frames["hidden_rel_l2"][row],
+                        "hidden_cosine": frames["hidden_cosine"][row],
                     }
                 )
             _steps[req_id] += 1

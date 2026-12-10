@@ -113,6 +113,9 @@ any FAIL or missing trace.
   difference" with the semantic frame and the logit gaps in the details.
 - **Batch share** for `mps-b4` and `mps-b8` should show most frames decoded
   with several requests; if it is mostly 1, the requests did not overlap.
+- **Frames after end-of-audio** are not graded. The CUDA reference, which runs
+  stage 0 with `async_scheduling: true`, records one more frame after the
+  end-of-audio frame; MPS stops on it. inject_parity's grader drops them too.
 
 PR line, filled in from the summary:
 
@@ -212,7 +215,10 @@ The output is Markdown. The exit status is 1 on any DIFF or missing trace.
 - **The target's own LLM hidden state** compares the target server's backbone
   output with the injected one. Only frames whose earlier frames all matched
   count, because there both LLMs saw the same token history. This is the
-  backbone difference that trace_parity's divergences start from.
+  backbone difference that trace_parity's divergences start from. Max |Δ| is
+  the single worst element; relative L2 and cosine similarity cover the whole
+  vector, so they tell one element off by a rounding step from a whole vector
+  that is off. Records from before the probe wrote them show —.
 - **Unmatched frames**: the target ended early. Past the end of the recording,
   the probe ends the request and records nothing.
 
@@ -227,7 +233,7 @@ trace_parity or inject_parity run can be decoded; no extra recording is needed.
 
 | File in `codec_parity/` | Purpose |
 |---|---|
-| `probe/` | vLLM general plugin. Active only when `VOXTRAL_CODES_SOURCES` (`:`-separated directories of trace files) is set. Replaces stage 0's output frames for tagged requests; untagged requests are left alone. |
+| `probe/` | vLLM general plugin. Active only when `VOXTRAL_CODES_SOURCES` (`:`-separated directories of trace files) is set. Replaces stage 0's output frames for tagged requests; untagged requests are left alone. With `VOXTRAL_CODEC_DTYPE=float32`, stage 1 decodes in float32 (see [Decoding in float32](#decoding-in-float32)). |
 | `send_requests.py` | Sends `trace_parity/prompts.json`, tagged with `--codes-run`, the run to decode, and saves `<run>-<prompt id>.wav` to `--audio-dir` |
 | `compare.py` | Compares each target run's WAVs with a reference run's. Needs `numpy`. |
 
@@ -305,6 +311,89 @@ The output is Markdown. The exit status is 1 on any DIFF or missing WAV.
 - **Length mismatches** should not happen with identical codes; any is a bug.
 - **B=4** lets stage 1 batch chunks from several requests; compare it with B=1
   to see whether batching changes the audio.
+
+### Decoding in float32
+
+Serving decodes in bfloat16. To decode the same codes in float32, add
+`VOXTRAL_CODEC_DTYPE=float32` to the server's environment, next to
+`VOXTRAL_CODES_SOURCES`. Only stage 1's audio tokenizer changes; stage 0 keeps
+its dtype, and its codes are replaced by the recording anyway. A deploy-config
+`dtype` cannot do this: it applies to every stage, and the vllm-metal MPS
+worker rejects models that are not float16 or bfloat16.
+
+The probe moves the tokenizer to float32 before its weights load, so they keep
+the checkpoint's precision. It also:
+
+- turns off flash_attn, which has no float32 kernels. Attention takes the
+  tokenizer's SDPA path instead, the one MPS always takes, so both machines run
+  the same attention code.
+- on CUDA, turns off TF32, so cuDNN convolutions are not rounded to TF32.
+
+The stage-1 worker logs `voxtral_codes_probe: audio tokenizer decodes in
+float32 with SDPA` once at startup. Restart the server to switch between
+bfloat16 and float32, and end float32 run names with `-fp32`.
+
+On the NVIDIA machine:
+
+```bash
+VOXTRAL_CODEC_DTYPE=float32 PYTHONPATH=$H/codec_parity/probe VOXTRAL_CODES_SOURCES=$H/runs/traces-cuda \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config $H/trace_parity/reference_deploy.yaml --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/codec_parity/send_requests.py --run cuda-codes-cuda-b1-fp32 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-cuda
+python $H/codec_parity/send_requests.py --run cuda-codes-cuda-b1-fp32-repeat --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-cuda
+```
+
+On the Mac:
+
+```bash
+VOXTRAL_CODEC_DTYPE=float32 VLLM_METAL_BACKEND=mps PYTORCH_ENABLE_MPS_FALLBACK=0 \
+PYTHONPATH=$H/codec_parity/probe VOXTRAL_CODES_SOURCES=$H/runs/traces-cuda \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config vllm_metal/pytorch_backend/deploy/voxtral_tts_mps.yaml \
+  --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/codec_parity/send_requests.py --run mps-codes-cuda-b1-fp32 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-mps
+python $H/codec_parity/send_requests.py --run mps-codes-cuda-b4-fp32 --codes-run cuda-b1-inputs \
+  --audio-dir $H/runs/codec-mps --batch-size 4
+```
+
+Compare. Check the CUDA repeat first, as for bfloat16:
+
+```bash
+python $H/codec_parity/compare.py $H/runs/codec-cuda \
+  --reference cuda-codes-cuda-b1-fp32 --targets cuda-codes-cuda-b1-fp32-repeat
+```
+
+MPS against CUDA, both in float32:
+
+```bash
+python $H/codec_parity/compare.py $H/runs/codec-cuda $H/runs/codec-mps \
+  --reference cuda-codes-cuda-b1-fp32 --targets mps-codes-cuda-b1-fp32 mps-codes-cuda-b4-fp32
+```
+
+How far each machine's bfloat16 serving is from that float32 reference. Every
+row is DIFF and the exit status is 1; read the SNR:
+
+```bash
+python $H/codec_parity/compare.py $H/runs/codec-cuda $H/runs/codec-mps \
+  --reference cuda-codes-cuda-b1-fp32 --targets cuda-codes-cuda-b1 mps-codes-cuda-b1
+```
+
+- **Float32 against float32**: float32 differences are far smaller than one
+  16-bit step, so expect IDENTICAL, or a few samples off by 1 with a high SNR.
+  More than that means the two machines compute something differently, such as
+  the attention mask or a convolution.
+- **Bfloat16 against the float32 reference**: if MPS's SNR is close to CUDA's,
+  MPS bfloat16 decoding loses no more than CUDA's does. CUDA's bfloat16 row
+  also includes the switch from flash_attn to SDPA.
 
 ## Streaming parity and benchmark
 

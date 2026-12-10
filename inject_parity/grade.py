@@ -51,9 +51,10 @@ def load_records(directories: list[Path]) -> dict:
 def trace(records: dict, key: tuple[str, str]) -> list[dict] | None:
     """Return the frames of ``key`` sorted by step, or None if there are none.
 
-    Exits with an error if the ``(run, prompt_id)`` was traced by more than one
-    request, or if its steps are not exactly 0, 1, 2, ... Only keys that are
-    graded are checked, so stale runs elsewhere in the directories do no harm.
+    Frames after the first end-of-audio frame are dropped. Exits with an error
+    if the ``(run, prompt_id)`` was traced by more than one request, or if its
+    steps are not exactly 0, 1, 2, ... Only keys that are graded are checked,
+    so stale runs elsewhere in the directories do no harm.
     """
     frames = records.get(key)
     if frames is None:
@@ -63,7 +64,10 @@ def trace(records: dict, key: tuple[str, str]) -> list[dict] | None:
     frames.sort(key=lambda frame: frame["step"])
     if [frame["step"] for frame in frames] != list(range(len(frames))):
         raise SystemExit(f"{key}: missing or repeated steps")
-    return frames
+    # The CUDA reference (async scheduling) records one frame after
+    # end-of-audio; MPS stops on it. Grade up to end-of-audio only.
+    end = next((index for index, frame in enumerate(frames) if frame["end"]), len(frames) - 1)
+    return frames[: end + 1]
 
 
 def inject_run(records: dict, target: str) -> str:
@@ -99,9 +103,11 @@ def compare(ref: list[dict], got: list[dict]) -> dict:
     - ``logits_identical``: frames whose top-8 semantic ids and logits match exactly.
     - ``logit_delta``: largest absolute logit difference over tokens in both
       sides' top-8, over all compared frames.
-    - ``hidden``: the target's own-vs-injected LLM hidden differences on the
-      frames whose earlier frames all matched, up to and including the first
-      frame that differs. On those frames both LLMs saw the same token history.
+    - ``hidden``: ``(max_abs_diff, rel_l2, cosine)`` of the target's own LLM
+      hidden state against the injected one, on the frames whose earlier
+      frames all matched, up to and including the first frame that differs. On
+      those frames both LLMs saw the same token history. ``rel_l2`` and
+      ``cosine`` are None for records from a probe that did not write them.
     """
     frames = min(len(ref), len(got))
     semantic_diffs, acoustic_diffs = [], []
@@ -138,7 +144,10 @@ def compare(ref: list[dict], got: list[dict]) -> dict:
         "acoustic": acoustic,
         "logits_identical": logits_identical,
         "logit_delta": logit_delta,
-        "hidden": [frame["hidden_max_abs_diff"] for frame in got[:forced]],
+        "hidden": [
+            (frame["hidden_max_abs_diff"], frame.get("hidden_rel_l2"), frame.get("hidden_cosine"))
+            for frame in got[:forced]
+        ],
     }
 
 
@@ -263,9 +272,14 @@ def main() -> None:
             f"| {percent(beyond_one, codes)} | {'—' if largest is None else largest} "
             f"| {sums['acoustic_frames_diff']} |"
         )
+        max_abs = [diff for diff, _, _ in hidden]
+        rel_l2 = [rel for _, rel, _ in hidden if rel is not None]
+        cosine = [cos for _, _, cos in hidden if cos is not None]
+        worst_rel_l2 = f"{max(rel_l2):.3g}" if rel_l2 else "—"
+        worst_cosine = f"{min(cosine):.6f}" if cosine else "—"
         hidden_rows.append(
-            f"| {target} | {len(hidden)} | {percent(sum(d == 0 for d in hidden), len(hidden))} "
-            f"| {max(hidden, default=0):.6g} |"
+            f"| {target} | {len(hidden)} | {percent(sum(diff == 0 for diff in max_abs), len(hidden))} "
+            f"| {max(max_abs, default=0):.6g} | {worst_rel_l2} | {worst_cosine} |"
         )
         batch_frames = sum(batch.values())
         shares = ", ".join(f"{rows}: {percent(n, batch_frames)}" for rows, n in sorted(batch.items()))
@@ -289,9 +303,11 @@ def main() -> None:
     print("\n".join(acoustic_rows))
     print(
         "\nThe target's own LLM hidden state against the injected one, on frames whose earlier frames all "
-        "matched, so both LLMs had the same token history:\n"
+        "matched, so both LLMs had the same token history. Each column is its worst frame; relative L2 is "
+        "‖own − injected‖ / ‖injected‖:\n"
     )
-    print("| Target | Frames | Bit-identical | Max \\|Δ\\| |\n|---|---:|---:|---:|")
+    print("| Target | Frames | Bit-identical | Max \\|Δ\\| | Max relative L2 | Min cosine |")
+    print("|---|---:|---:|---:|---:|---:|")
     print("\n".join(hidden_rows))
     print("\nShare of target frames decoded in steps with N requests:\n")
     print("| Target | N: share |\n|---|---|")

@@ -18,6 +18,11 @@ its frame's codes; no extra recording is needed.
 A request that runs past the end of its recording, or whose prompt the run does
 not have, is ended on that step. Untagged requests are left alone.
 
+With VOXTRAL_CODEC_DTYPE=float32, stage 1's audio tokenizer is moved to float32
+before its weights load, and decodes in float32 while the rest of the server
+keeps its dtype. A deploy-level ``dtype`` cannot do this: it applies to every
+stage, and the vllm-metal MPS worker accepts only float16 and bfloat16 models.
+
 Do not put another parity probe on PYTHONPATH at the same time.
 """
 
@@ -34,6 +39,7 @@ from pathlib import Path
 import torch
 
 SOURCES_ENV = "VOXTRAL_CODES_SOURCES"
+CODEC_DTYPE_ENV = "VOXTRAL_CODEC_DTYPE"
 GENERATION_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts_audio_generation"
 TTS_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts"
 
@@ -59,8 +65,15 @@ def register() -> None:
     vLLM calls this plugin entry point in each process. It patches the target
     modules that are already imported and adds an import hook that patches the
     rest when they are first imported. Does nothing if the variable is unset.
+    Raises ValueError if VOXTRAL_CODEC_DTYPE is set to anything but float32,
+    or without VOXTRAL_CODES_SOURCES.
     """
+    codec_dtype = os.environ.get(CODEC_DTYPE_ENV)
+    if codec_dtype not in (None, "float32"):
+        raise ValueError(f"voxtral_codes_probe: {CODEC_DTYPE_ENV} must be float32 or unset, got {codec_dtype!r}")
     if not os.environ.get(SOURCES_ENV):
+        if codec_dtype:
+            raise ValueError(f"voxtral_codes_probe: {CODEC_DTYPE_ENV} needs {SOURCES_ENV}")
         return
     patches = {GENERATION_MODULE: _patch_generation, TTS_MODULE: _patch_tts}
     for name, patch in patches.items():
@@ -161,8 +174,9 @@ def _patch_tts(module) -> None:
     """Wrap ``VoxtralTTSForConditionalGeneration.make_omni_output`` to plan each step.
 
     The wrapper sets ``_plan`` for the batch before the acoustic transformer
-    runs and advances each tagged request's step afterwards. Patching a second
-    time does nothing.
+    runs and advances each tagged request's step afterwards. With
+    VOXTRAL_CODEC_DTYPE=float32, also wraps ``load_weights`` so stage 1's audio
+    tokenizer is moved to float32 first. Patching a second time does nothing.
     """
     cls = module.VoxtralTTSForConditionalGeneration
     if getattr(cls, "_codes_probe", False):
@@ -201,8 +215,38 @@ def _patch_tts(module) -> None:
         return output
 
     cls.make_omni_output = replaying_make_omni_output
+
+    if os.environ.get(CODEC_DTYPE_ENV) == "float32":
+        load_weights = cls.load_weights
+
+        def float32_codec_load_weights(self, weights):
+            """Move stage 1's audio tokenizer to float32, then load the weights into it."""
+            if self.audio_tokenizer is not None:
+                _use_float32(self.audio_tokenizer)
+            return load_weights(self, weights)
+
+        cls.load_weights = float32_codec_load_weights
+
     cls._codes_probe = True
     logger.warning("voxtral_codes_probe: patched %s in pid %d", cls.__name__, os.getpid())
+
+
+def _use_float32(tokenizer: torch.nn.Module) -> None:
+    """Make the audio tokenizer decode in full float32 precision.
+
+    Called before the weights load, so they are copied in at the checkpoint's
+    precision. ``decode_helper_batch_async`` decodes in its decoder's dtype, so
+    decoding follows. flash_attn has no float32 kernels, so attention takes the
+    tokenizer's own SDPA path, the one MPS always takes. On CUDA, TF32 is
+    turned off in this stage-1 process so float32 convolutions and matmuls are
+    not rounded to TF32.
+    """
+    sys.modules[type(tokenizer).__module__].HAS_FLASH_ATTN = False
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+    tokenizer.float()
+    logger.warning("voxtral_codes_probe: audio tokenizer decodes in float32 with SDPA in pid %d", os.getpid())
 
 
 def _tag(info) -> tuple[str, str, str] | None:

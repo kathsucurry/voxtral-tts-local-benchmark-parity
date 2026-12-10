@@ -23,10 +23,11 @@ RECORDED_TOP_K = 8
 def load_traces(directories: list[Path]) -> dict:
     """Load trace records as one frame list per ``(run, prompt_id)``.
 
-    Reads every ``trace-*.jsonl`` file in each directory and sorts each list by
-    step. Exits with an error if a directory has no trace files, if a
-    ``(run, prompt_id)`` was traced by more than one request, or if its steps
-    are not exactly 0, 1, 2, ... with none missing or repeated.
+    Reads every ``trace-*.jsonl`` file in each directory, sorts each list by
+    step and drops the frames after the first end-of-audio frame. Exits with an
+    error if a directory has no trace files, if a ``(run, prompt_id)`` was
+    traced by more than one request, or if its steps are not exactly 0, 1,
+    2, ... with none missing or repeated.
     """
     records = defaultdict(list)
     for directory in directories:
@@ -44,7 +45,10 @@ def load_traces(directories: list[Path]) -> dict:
         frames.sort(key=lambda frame: frame["step"])
         if [frame["step"] for frame in frames] != list(range(len(frames))):
             raise SystemExit(f"{key}: missing or repeated steps")
-        traces[key] = frames
+        # The CUDA reference (async scheduling) records one frame after
+        # end-of-audio; MPS stops on it. Grade up to end-of-audio only.
+        end = next((index for index, frame in enumerate(frames) if frame["end"]), len(frames) - 1)
+        traces[key] = frames[: end + 1]
     return traces
 
 
@@ -67,7 +71,6 @@ def compare(ref: list[dict], got: list[dict], top_k: int) -> dict:
       acoustic codes differ, or None.
     """
     ref_tokens =[frame["semantic"] for frame in ref]
-    print(ref_tokens)
     got_tokens = [frame["semantic"] for frame in got]
     mismatch = next(
         (i for i, (a, b) in enumerate(zip_longest(ref_tokens, got_tokens)) if a != b),
@@ -84,7 +87,6 @@ def compare(ref: list[dict], got: list[dict], top_k: int) -> dict:
         ref_top = ref[mismatch]["top_ids"][:top_k]
         got_top = got[mismatch]["top_ids"][:top_k]
         compatible = ref_tokens[mismatch] in got_top and got_tokens[mismatch] in ref_top
-        print(mismatch)
         result["status"] = "TOP_K_MATCH" if compatible else "FAIL"
 
     # Acoustic codes on frames both sides decoded from the same semantic token.
