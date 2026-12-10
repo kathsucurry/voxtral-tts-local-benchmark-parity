@@ -4,6 +4,7 @@ Local harness. Keep it out of the PR; report only the results.
 
 ```
 trace_parity/         CUDA reference vs MPS, frame by frame (semantic tokens, acoustic codes)
+inject_parity/        same, but every frame replays the reference's recorded LLM hidden state and noise
 streaming_parity.py   streamed vs non-streamed audio, byte for byte
 bench.py              streaming latency and real-time-factor benchmark
 runs/                 run outputs, ignored by git: traces, WAVs, benchmark JSON
@@ -117,6 +118,101 @@ PR line, filled in from the summary:
 > Fresh CUDA/MPS semantic trace parity for 8 preset voices (24 prompts; EN, FR,
 > DE, ES, IT) at B=1/4/8: X EXACT, Y TOP_K_MATCH, 0 FAIL. Acoustic codes on matched
 > frames: A% equal, B% off by one level, none further.
+
+## Injected-input parity: same inputs on CUDA and MPS (inject_parity)
+
+In trace_parity, each frame's codes feed the LLM's next step, so one early
+difference changes every later input. inject_parity removes that: on every
+frame, it hands the acoustic transformer (semantic head and flow-matching
+decoder) the LLM hidden state and noise that the trace_parity probe recorded at
+that frame in a reference run. Each frame is then an independent same-input
+test, and all frames are compared. Matching codes everywhere mean CUDA and MPS
+produce the same results from the same inputs.
+
+| File in `inject_parity/` | Purpose |
+|---|---|
+| `probe/` | vLLM general plugin. Active only when `VOXTRAL_INJECT_TRACE_DIR` is set. Reads the recorded inputs from the `trace-*.jsonl` files in `VOXTRAL_INJECT_SOURCES` (`:`-separated directories) and writes `inject-<pid>.jsonl`. |
+| `send_requests.py` | Sends `trace_parity/prompts.json`, tagged with `--inject-run`, the run to replay |
+| `grade.py` | Grades each injected run against the run it replayed |
+
+Put only one probe directory on `PYTHONPATH`. Like trace_parity, each server
+must receive only harness requests.
+
+### 1. Record a reference with inputs
+
+The current trace_parity probe writes `llm_hidden` and `noise` into every
+record. Older traces lack them, so record a new run on the NVIDIA machine
+(step 1 of trace parity, new run name):
+
+```bash
+python $H/trace_parity/send_requests.py --run cuda-b1-inputs --batch-size 1
+```
+
+### 2. Replay it on both machines
+
+Restart each server with the inject_parity probe. On the NVIDIA machine, as a
+control:
+
+```bash
+PYTHONPATH=$H/inject_parity/probe \
+VOXTRAL_INJECT_SOURCES=$H/runs/traces-cuda VOXTRAL_INJECT_TRACE_DIR=$H/runs/inject-cuda \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config $H/trace_parity/reference_deploy.yaml --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/inject_parity/send_requests.py --run cuda-inject-cuda-b1 --inject-run cuda-b1-inputs
+```
+
+On the Mac, after copying `runs/traces-cuda/`:
+
+```bash
+VLLM_METAL_BACKEND=mps PYTORCH_ENABLE_MPS_FALLBACK=0 PYTHONPATH=$H/inject_parity/probe \
+VOXTRAL_INJECT_SOURCES=$H/runs/traces-cuda VOXTRAL_INJECT_TRACE_DIR=$H/runs/inject-mps \
+vllm-omni serve mistralai/Voxtral-4B-TTS-2603 --omni \
+  --deploy-config vllm_metal/pytorch_backend/deploy/voxtral_tts_mps.yaml \
+  --host 127.0.0.1 --port 8091
+```
+
+```bash
+python $H/inject_parity/send_requests.py --run mps-inject-cuda-b1 --inject-run cuda-b1-inputs
+python $H/inject_parity/send_requests.py --run mps-inject-cuda-b4 --inject-run cuda-b1-inputs --batch-size 4
+```
+
+The server log shows `voxtral_inject_probe: loaded run ...` at the first
+request. The probe raises an error if the run is not in the sources, if a record
+lacks `llm_hidden` or `noise`, or if a recorded value does not fit the server's
+dtype exactly. A prompt the run does not have ends at once and grades as
+missing.
+
+### 3. Grade
+
+```bash
+python $H/inject_parity/grade.py $H/runs/traces-cuda $H/runs/inject-cuda $H/runs/inject-mps \
+  --targets cuda-inject-cuda-b1 mps-inject-cuda-b1 mps-inject-cuda-b4
+```
+
+The output is Markdown. The exit status is 1 on any DIFF or missing trace.
+
+### Reading the results
+
+- **The CUDA control** should be all EXACT. Otherwise the replay, or CUDA's
+  determinism, is broken, and the MPS rows mean nothing.
+- **EXACT** for an MPS target: same frame count, and the same semantic token
+  and acoustic codes on every frame. **Identical frames** is the share of
+  frames with the same codes.
+- **Top-8 logits bit-identical** and **Max |Δ logit|** show whether the
+  semantic head's matmul matches bit for bit. A different semantic token means
+  a near-tie flipped. The details list the logit gaps.
+- **Acoustic codes**: differences here come from the flow-matching decoder
+  alone, since its inputs were identical. Off by 1 means a value fell near a
+  rounding boundary.
+- **The target's own LLM hidden state** compares the target server's backbone
+  output with the injected one. Only frames whose earlier frames all matched
+  count, because there both LLMs saw the same token history. This is the
+  backbone difference that trace_parity's divergences start from.
+- **Unmatched frames**: the target ended early. Past the end of the recording,
+  the probe ends the request and records nothing.
 
 ## Streaming parity and benchmark
 

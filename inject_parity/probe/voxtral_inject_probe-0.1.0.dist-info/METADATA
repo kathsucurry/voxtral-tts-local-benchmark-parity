@@ -1,0 +1,4 @@
+Metadata-Version: 2.1
+Name: voxtral-inject-probe
+Version: 0.1.0
+Summary: Local Voxtral-TTS input-injection parity probe (vLLM general plugin). Active only when VOXTRAL_INJECT_TRACE_DIR is set.
