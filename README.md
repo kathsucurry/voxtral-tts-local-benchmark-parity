@@ -427,17 +427,41 @@ Defaults: `--voice hi_female --seed 42`. Needs `httpx` and `numpy`.
 
 ### Benchmark
 
-`bench.py` sends `rounds × voices` streaming requests the way
+`bench.py` sends `rounds × prompts` streaming requests the way
 `vllm bench serve --omni --backend openai-audio-speech` does, and reports the
 same metrics with the same formulas: TTFP, end-to-end latency, audio duration,
 RTF (below 1 is faster than real time), the worst playback underrun, and the
 share of requests whose underrun stays within `--underrun-threshold-s` (0.1 s).
-Each voice reads the same sentence in its own language, so per-voice numbers
-are comparable. Needs only `aiohttp` (installed with vllm).
+Needs only `aiohttp` (installed with vllm).
+
+The prompts are in `files/bench_input.txt`, one per line as
+`<lang><id>|||<text>`: 30 English, plus 10 each in French, Spanish, German,
+Italian, Portuguese, Dutch, Arabic and Hindi. Each prompt is read by a voice of
+its language. The English voices are the ones without a language prefix
+(`casual_female`, `neutral_male`, ...).
+
+With all the server's voices, each language's prompts are split equally by
+gender and, in English, by style, spread through the file. Arabic has only
+`ar_male`, and cheerful has no male voice, so the 30 English prompts go 15
+female / 15 male and 10 per style as follows:
+
+| | casual | cheerful | neutral |
+|---|---|---|---|
+| female | 3 | 10 | 2 |
+| male | 7 | | 8 |
+
+The script prints this split per language when it starts.
+
+The report gives the metrics over all requests, then the same table for each
+language, then per-voice means. Throughput is reported only overall, because
+all languages share the server and the wall clock.
 
 ```bash
 python $H/bench.py --concurrency 4 --rounds 2 --result-json $H/runs/bench-c4.json
 ```
 
-`--voices a,b` limits the voices (default: all from `/v1/audio/voices`);
-`--save-dir DIR` keeps the WAVs.
+`--input FILE` reads other prompts. `--voices a,b` limits the voices (default:
+all from `/v1/audio/voices`): the listed voices of a language then take its
+prompts in turn, without balancing, and prompts in languages with no voice left
+are skipped. `--save-dir DIR` keeps the WAVs, named `<n>_<prompt id>_<voice>.wav`.
+The JSON has the same numbers under `metrics`, `per_language` and `per_voice`.

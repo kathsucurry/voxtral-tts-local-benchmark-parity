@@ -1,0 +1,110 @@
+en001|||The quick brown fox jumps over the lazy dog near the riverbank at sunset.
+en002|||Welcome to the future of text-to-speech synthesis in production systems.
+en003|||Yesterday the team finished rolling out the new authentication flow.
+en004|||She walked carefully across the wet cobblestones, careful not to slip.
+en005|||The conference call is scheduled for nine in the morning, Pacific time.
+en006|||Please remember to save your work before closing the editor.
+en007|||Two plus two equals four, but five hundred and forty three digits is long.
+en008|||I would like a coffee with oat milk and a chocolate croissant please.
+en009|||The library closes at eight on weekdays and six on Saturdays.
+en010|||During the Renaissance, art and science flourished in European cities.
+en011|||He whispered the secret word so quietly that no one else could hear.
+en012|||Our flight departs from gate twenty three at eleven fifteen.
+en013|||The storm knocked out power for six hours, but the backup generator kicked in.
+en014|||Reading a good book on a rainy afternoon is one of life's great pleasures.
+en015|||When the kettle whistled, she poured the hot water over the fresh tea leaves.
+en016|||The algorithm runs in linear time, which is a big improvement over the previous approach.
+en017|||In the distance, the mountains were shrouded in thick morning fog.
+en018|||Our company reported record revenue for the fourth quarter of the fiscal year.
+en019|||She explained the new policy in detail during the staff meeting this morning.
+en020|||The children laughed and played in the garden until the sun began to set.
+en021|||A long line of cars stretched along the coastal highway after the lighthouse opened.
+en022|||The chef recommended the seared scallops with a lemon butter sauce as the special.
+en023|||Our quarterly engineering review begins promptly at two in the afternoon on Thursday.
+en024|||Despite the heavy rain, the marathon runners kept a steady pace through downtown.
+en025|||She finished the crossword puzzle in under fifteen minutes while sipping her tea.
+en026|||The new release adds streaming output, faster startup, and better error reporting.
+en027|||His grandfather taught him how to whittle small wooden birds from cedar offcuts.
+en028|||Travelers were advised to check the timetable since trains were running on a holiday schedule.
+en029|||The startup launched a public beta after eighteen months of closed development.
+en030|||At night the desert sky filled with stars so bright the Milky Way was clearly visible.
+fr031|||Alors comment dire en sons et en images, la différence entre universel et culturel? Il y a un concept présenté par Nietzsche qui donne à l'humain deux états sociaux.
+fr032|||Il n'y a pas de tigres sur ma planète, avait objecté le petit prince, et puis les tigres ne mangent pas d'herbe.
+fr033|||Qu'est-ce que tu viens faire à Paris? T'es en vacances?
+fr034|||Avez-vous lu le livre que je vous ai recommandé la semaine dernière ? L'histoire est fascinante et la fin est surprenante.
+fr035|||Bien sûr. Tout a été complètement troublé.
+fr036|||"Bonjour c'est Cyprien, aujourd'hui je vais faire une vidéo sur la SNCF sans évoquer le retard des trains."
+fr037|||On parle pas de la même chose, vous me parlez de 20 jours de tournage.
+fr038|||Les américains ont bien insisté là-dessus, il faut être nickel à cheval.
+fr039|||Excusez-moi pour mon retard, la circulation était terrible à cause d'un accident sur l'avenue principale.
+fr040|||Et aussi j'èspère t'aider à plus kiffer en le faisant ce qui est très important d'apprécier.
+es041|||El chocolate mexicano tiene una historia que se remonta a las civilizaciones precolombinas.
+es042|||El tráfico estaba terrible esta mañana, he tardado casi una hora en llegar al trabajo cuando normalmente solo tardo veinte minutos.
+es043|||Estoy muy agradecida —de verdad— por lo que he vivido aquí en este tiempo, por todo lo que me ha dado esta ciudad.
+es044|||La dieta mediterránea se basa en el consumo de aceite de oliva, cereales, frutas, verduras y pescado.
+es045|||Barcelona es una ciudad maravillosa, con la Sagrada Familia y el Parque Güell que muestran el genio de Gaudí.
+es046|||Teherán promete responder y Estados Unidos dice que es un ataque proporcional.
+es047|||La selva amazónica produce aproximadamente el 20% del oxígeno de nuestro planeta.
+es048|||¿Has probado el nuevo restaurante italiano que abrieron en el centro? Dicen que la pasta es absolutamente deliciosa.
+es049|||Cuando un colibrí vuela, sus alas pueden batir hasta 80 veces por segundo.
+es050|||En mi último viaje a Perú, el Machu Picchu superó todas mis expectativas, es verdaderamente una maravilla del mundo.
+de051|||Meine Lieblingsbuchhandlung hat einen großen Ausverkauf, vielleicht können wir morgen nach der Arbeit zusammen hingehen.
+de052|||Der von nationalen Forschern entwickelte Impfstoff gegen die Vogelgrippe hat die Zulassung für den Notfalleinsatz erhalten und wird nächsten Monat verteilt werden.
+de053|||Entschuldigen Sie, können Sie mir bitte sagen, wie spät es ist?
+de054|||Guten Morgen, wie geht es dir heute? Ich hoffe, du hast gut geschlafen und bist voller Energie.
+de055|||Ich suche eine neue Wohnung näher an meinem Arbeitsplatz, kennst du freie Stellen in dieser Gegend?
+de056|||Entdecken Sie die Schönheit unserer neuen Kollektion.
+de057|||Tschüss! Ich sehe dich später.
+de058|||Was ist Ihre Meinung zu diesem Thema?
+de059|||Ich habe meinen Pass verloren. Was soll ich tun?
+de060|||Der alte Fischer blickte durch das Fenster seiner Hütte auf die stürmische See und erinnerte sich an die Zeiten, als er auf diesen Gewässern segelte, auf der Suche nach dem legendären Silberfisch.
+it061|||Buongiorno a tutti, benvenuti in diretta su Rai News 24. Oggi affronteremo gli ultimi sviluppi della crisi politica, con interviste esclusive ai leader delle principali forze politiche.
+it062|||L'albero centenario al centro della piazza, secondo la leggenda locale, esaudiva i desideri di coloro che depositavano una moneta tra le sue radici durante la luna piena.
+it063|||La giovane pittrice aveva un dono speciale: i suoi dipinti prevedevano eventi futuri, ma nessuno le credeva finché uno dei suoi quadri mostrò la grande inondazione che devastò la città.
+it064|||Lei è una donna che non si arrende mai, non si abbassa mai, non si piega mai. Non è una questione di soldi, è una questione di dignità.
+it065|||Ogni notte, la bambina sentiva una melodia misteriosa provenire dalla soffitta, ma quando saliva per indagare, la musica si fermava improvvisamente.
+it066|||Cosa pensi della nuova politica aziendale? Credi che migliorerà la nostra produttività?
+it067|||Hai provato quel nuovo ristorante italiano in centro? Il cibo è delizioso e l'atmosfera è molto accogliente.
+it068|||Il Ministero della Salute avverte sull'aumento dei casi di influenza durante la stagione invernale e raccomanda misure preventive alla popolazione.
+it069|||Oh, che strano!' esclamò Alice, 'ora che sto crescendo, le mie gambe mi sembrano sempre più lontane, proprio come se non appartenessero più a me! E se continuo a crescere, non avrò più nessun posto dove stare in questa stanza
+it070|||Gli incendi boschivi nel sud del paese hanno già consumato più di 10.000 ettari di vegetazione, e il fumo sta influenzando la qualità dell'aria in diverse città.
+pt071|||Creio que foi o sorriso, o sorriso foi quem abriu a porta. Era um sorriso com muita luz lá dentro, apetecia entrar nele, tirar a roupa, ficar nu dentro daquele sorriso.
+pt072|||Eles são os seres supremos que nos deram vida. Que transpiram e se sacrificam muito para nos dar um teto epôr-nos comida no prato.
+pt073|||Como estão indo suas aulas de francês? Já consegue manter uma conversa básica?
+pt074|||As tartarugas marinhas podem viver mais de 100 anos e sempre retornam à mesma praia onde nasceram para depositar seus ovos.
+pt075|||Hoje roubei todas as rosas dos jardins e cheguei ao pé de ti de mãos vazias.
+pt076|||Qual é o seu estilo? Você prefere uma namorada que seja como uma amiga, ou manter a paixão viva pelo maior tempo possível?
+pt077|||As auroras boreais e austrais são fenômenos luminosos causados pela interação entre partículas solares e o campo magnético terrestre.
+pt078|||Uma empresa de tecnologia nacional lançou um smartphone inovador com bateria que dura até três dias e câmera com recursos avançados de inteligência artificial.
+pt079|||Quais são seus planos para o fim de semana? Estou pensando em fazer um churrasco no domingo.
+pt080|||O tempo está maravilhoso hoje, que tal irmos ao parque mais tarde para aproveitar o sol?
+nl081|||Het ruimteschip landde op de onbekende planeet, en de astronauten waren verbaasd om structuren te ontdekken die door een geavanceerde beschaving leken te zijn gebouwd.
+nl082|||Het laatste nieuws geeft ons een duidelijk beeld van wat er momenteel in de wereld gebeurt.
+nl083|||Luisteren naar een audioboek kan een ontspannende manier zijn om de dag door te brengen.
+nl084|||Bij het openen van de kist die ze in de kelder van haar grootmoeders huis had gevonden, ontdekte Maria een oud dagboek dat familiegeheimen onthulde die generaties lang bewaard waren gebleven.
+nl085|||De prijzen van basisvoedingsmiddelen zijn in de afgelopen twee maanden met ongeveer 12% gestegen, wat vooral gezinnen met een laag inkomen treft.
+nl086|||De verteller in dit audioboek brengt de personages tot leven.
+nl087|||Gefeliciteerd met je verjaardag! Ik wens je dat al je dromen uitkomen in dit nieuwe jaar van je leven.
+nl088|||Ik ben op zoek naar een nieuw appartement dichter bij mijn werk, ken je beschikbare plekken in die buurt?
+nl089|||Het internationale filmfestival werd gisteravond officieel geopend met de wereldpremière van de nieuwe film van de beroemde Nederlandse regisseur.
+nl090|||De Amsterdamse beurs heeft zijn sterkste stijging in vijf jaar geregistreerd na de aankondiging van buitenlandse investeringen in de infrastructuursector.
+ar091|||كل فصل من هذا الكتاب الصوتي يحمل مفاجأة جديدة.
+ar092|||اكتشف علماء الآثار مدينة أثرية كاملة تحت الرمال في الصحراء الغربية، يعتقد أنها تعود إلى أكثر من ثلاثة آلاف عام.
+ar093|||الصحافة تعتبر أحد أركان الديمقراطية من خلال نقل الأخبار بشفافية.
+ar094|||أعلنت وزارة النقل عن افتتاح خط مترو جديد سيربط بين ضواحي المدينة ومركزها، مما سيساهم في تخفيف الازدحام المروري.
+ar095|||الكتب الصوتية توفر لك تجربة استماع رائعة ومريحة.
+ar096|||الشخصيات في الأنمي غالباً ما تكون مليئة بالمشاعر والتجارب الإنسانية.
+ar097|||الحصول على فرصة لإجراء مقابلة مع شخص مميز هو أمر مفرح.
+ar098|||كان الكتاب السحري يحتوي على تعويذات قديمة، وعندما قرأها بصوت عالٍ، بدأت الأشياء من حوله تتحرك وتطير في الهواء.
+ar099|||كانت الرسالة المشفرة التي وصلته تحمل تحذيراً من خطر قادم، وعليه الآن أن يفك رموزها قبل فوات الأوان.
+ar100|||بعد عشرين عاماً من الغياب، عاد إلى قريته ليجد أن كل شيء قد تغير، ما عدا شجرة البلوط العملاقة التي كان يلعب تحتها في طفولته.
+hi101|||क्वांटम कंप्यूटिंग पारंपरिक कंप्यूटरों की तुलना में अधिक तेज़ और शक्तिशाली है, यह जटिल समस्याओं को हल करने में मदद कर सकती है।
+hi102|||आप अपने बच्चों को स्कूल कैसे पहुंचाते हैं? क्या आप उन्हें खुद ले जाते हैं या वे स्कूल बस से जाते हैं?
+hi103|||मंत्रालय ने नए कृषि कानूनों पर किसानों के साथ बातचीत शुरू की है, उम्मीद है कि जल्द ही कोई समाधान निकल आएगा।
+hi104|||क्या आप इस साल छुट्टियों पर कहीं जाने की योजना बना रहे हैं?
+hi105|||आपके सदस्यता प्लान के अनुसार, आप हर महीने पांच मुफ्त डाउनलोड का लाभ उठा सकते हैं।
+hi106|||देश के प्रसिद्ध उद्योगपति ने शिक्षा के क्षेत्र में एक बड़ा दान दिया है, जिससे हजारों गरीब बच्चों को लाभ मिलेगा।
+hi107|||पक्षी ने किसान से कहा, मैं तुम्हारी मेहनत से बहुत प्रभावित हूँ और तुम्हें एक उपहार देना चाहता हूँ।
+hi108|||इंटरनेट ऑफ थिंग्स एक ऐसी प्रणाली है जिसमें इंटरनेट से जुड़े उपकरण आपस में डेटा का आदान-प्रदान करते हैं।
+hi109|||पक्षी ने किसान को एक बीज दिया और कहा, इसे अपने खेत के बीचोंबीच लगाओ, यह तुम्हारे जीवन को बदल देगा।
+hi110|||किसान की किस्मत रातोंरात बदल गई, वह गाँव का सबसे अमीर व्यक्ति बन गया, लेकिन धन के साथ-साथ उसके जीवन में कई समस्याएँ भी आने लगीं।
