@@ -428,6 +428,7 @@ Defaults: `--voice hi_female --seed 42`. Needs `httpx` and `numpy`.
 ### Benchmark
 
 `bench.py` sends `rounds × prompts` streaming requests the way
+`bench.py` sends `rounds × prompts` streaming requests the way
 `vllm bench serve --omni --backend openai-audio-speech` does, and reports the
 same metrics with the same formulas: TTFP, end-to-end latency, audio duration,
 RTF (below 1 is faster than real time), the worst playback underrun, and the
@@ -456,12 +457,57 @@ The report gives the metrics over all requests, then the same table for each
 language, then per-voice means. Throughput is reported only overall, because
 all languages share the server and the wall clock.
 
+When the server runs on the same Mac, the report also gives its memory: the
+phys footprint (Activity Monitor's Memory column) of the process listening on
+the port and of all its child processes, such as vllm-omni's stage workers.
+The footprint counts Metal buffers, which RSS misses. The report gives the
+footprint at four points:
+
+| | When |
+|---|---|
+| Idle | after warmup: model loaded, KV cache reserved, nothing in flight |
+| Peak | the kernel's own maximum during the timed requests, per process, summed; not a sample |
+| After | right after the timed requests; above idle means memory kept, e.g. an allocator cache |
+| Peak since start | since the server started, model loading included |
+
+It also gives the system's swap in use before and after: if it grew, the
+machine ran short of memory and the latencies may suffer. If the port lookup
+finds the wrong process, `--server-pid` names the server's root process. The
+JSON has these under `memory`, with each process's numbers.
+
 ```bash
-python $H/bench.py --concurrency 4 --rounds 2 --result-json $H/runs/bench-c4.json
+python $H/bench.py --concurrency 4 --rounds 2 --result-json $H/runs/bench-c4.json --save-dir $H/runs/vllm-c4
+```
+
+`--engine` names the server you started: `vllm-metal` (default, port 8091),
+`mlx-audio` (`python -m mlx_audio.server`, port 8000) or `sglang`
+(`sgl-omni serve` or the native `voxtral_tts_server`, port 8000). The request is
+the same for all three. Each engine runs with its own defaults: sampling, chunk
+sizes. mlx-audio also needs `--model`, the checkpoint it loads. Only vllm-metal
+lists Voxtral's voices, so for the others the script uses the 20 presets in the
+same order, and every engine reads each prompt with the same voice. Compare
+engines at `--concurrency 1`: mlx-audio and sglang's native server run one
+request at a time.
+
+```bash
+# First run the servers:
+# mlx-audio
+mlx_audio.server --port 8000
+
+# sglang-omni
+~/omni-runtime/bin/voxtral_tts_server --model-path voxtral-4b-tts-mlx-4bit \
+  --model-name mistralai/Voxtral-4B-TTS-2603 --port 8000
+
+python $H/bench.py --engine mlx-audio --model mistralai/Voxtral-4B-TTS-2603 \
+  --result-json $H/runs/bench-final-mlx-audio-c1.json --warmup 3 --save-dir runs/wav-final-mlx-audio
+python $H/bench.py --engine sglang --result-json $H/runs/bench-final-sglang-c1.json --warmup 3 \
+  --save-dir runs/wav-final-sglang
+  
 ```
 
 `--input FILE` reads other prompts. `--voices a,b` limits the voices (default:
-all from `/v1/audio/voices`): the listed voices of a language then take its
+all from vllm-metal's `/v1/audio/voices`, or Voxtral's 20 presets for the other
+engines): the listed voices of a language then take its
 prompts in turn, without balancing, and prompts in languages with no voice left
 are skipped. `--save-dir DIR` keeps the WAVs, named `<n>_<prompt id>_<voice>.wav`.
 The JSON has the same numbers under `metrics`, `per_language` and `per_voice`.
