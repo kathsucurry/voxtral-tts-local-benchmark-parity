@@ -29,7 +29,7 @@ Below, `H` is this directory. Every server listens on `127.0.0.1:8091`.
 | File in `trace_parity/` | Purpose |
 |---|---|
 | `probe/` | vLLM general plugin. Found through `PYTHONPATH`; active only when `VOXTRAL_TRACE_DIR` is set. Seeds acoustic noise on CPU and writes one JSON line per request per frame. |
-| `prompts.json` | 24 prompts: 8 preset voices × 3 texts (EN, FR, DE, ES, IT), each with its own `tts_local_seed` |
+| `prompts.json` | The 110 prompts of `files/bench_input.txt` (EN, FR, ES, DE, IT, PT, NL, AR, HI), ids kept, each read by a preset voice of its language and with its own `tts_local_seed`. Every one of the 20 voices reads 5 prompts, the English ones 6; `ar_male`, Arabic's only voice, reads all 10 Arabic prompts. |
 | `reference_deploy.yaml` | Upstream CUDA profile with stage-0 `enforce_eager: true` |
 | `send_requests.py` | Sends tagged requests, N at a time. `--record-inputs` also records each frame's `llm_hidden` and `noise` for inject_parity; it is off by default because they make the traces far larger. |
 | `grade.py` | Grades target traces against a reference run |
@@ -55,7 +55,6 @@ The server log should show `voxtral_trace_probe: patched ...` for both
 classes. Then, in another terminal:
 
 ```bash
-python $H/trace_parity/send_requests.py --run cuda-b1 --batch-size 1
 python $H/trace_parity/send_requests.py --run cuda-b1-repeat --batch-size 1
 ```
 
@@ -130,9 +129,9 @@ any FAIL or missing trace.
 
 PR line, filled in from the summary:
 
-> Fresh CUDA/MPS semantic trace parity for 8 preset voices (24 prompts; EN, FR,
-> DE, ES, IT) at B=1/4/8: X EXACT, Y TOP_K_MATCH, 0 FAIL. Acoustic codes on matched
-> frames: A% equal, B% off by one level, none further.
+> Fresh CUDA/MPS semantic trace parity for 20 preset voices (110 prompts; EN, FR,
+> ES, DE, IT, PT, NL, AR, HI) at B=1/4/8: X EXACT, Y TOP_K_MATCH, 0 FAIL.
+> Acoustic codes on matched frames: A% equal, B% off by one level, none further.
 
 ## Injected-input parity: same inputs on CUDA and MPS (inject_parity)
 
@@ -437,7 +436,6 @@ Defaults: `--voice hi_female --seed 42`. Needs `httpx` and `numpy`.
 
 ### Benchmark
 
-`bench.py` sends `rounds × prompts` streaming requests the way
 `bench.py` sends `rounds × prompts` streaming requests the way
 `vllm bench serve --omni --backend openai-audio-speech` does, and reports the
 same metrics with the same formulas: TTFP, end-to-end latency, audio duration,
