@@ -1,6 +1,7 @@
 # Voxtral-TTS on vllm-metal MPS: parity and benchmark harness
 
-Local harness. Keep it out of the PR; report only the results.
+This repo aims to run parity tests and performance evaluations specifically for running Voxtral TTS locally (NVIDIA-based GPUs and Apple Silicons).
+The code is mostly prepared by Claude Code. While it works, it still benefits from further cleaning.
 
 ```
 trace_parity/         CUDA reference vs MPS, frame by frame (semantic tokens, acoustic codes)
