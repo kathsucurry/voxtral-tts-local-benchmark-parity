@@ -3,6 +3,16 @@
 This repo aims to run parity tests and performance evaluations specifically for running Voxtral TTS locally (NVIDIA-based GPUs and Apple Silicons).
 The code is mostly prepared by Claude Code. While it works, it still benefits from further cleaning.
 
+## Dataset
+
+There are 110 prompts in total (located in `files/bench_input.txt`) which consists of the following languages:
+English (n=30), French (n=10), Spanish (n=10), German (n=10), Italian (n=10), Portuguese (n=10), Dutch (n=10), Arabic (n=10), Hindi (n=10).
+
+The English prompts were taken from [vllm-omni](https://github.com/vllm-project/vllm-omni/blob/main/benchmarks/build_dataset/seed_tts_smoke/en/meta.lst) and the rest were
+randomly sampled from [TTS Multilingual Test Set by MiniMax](https://huggingface.co/datasets/MiniMaxAI/TTS-Multilingual-Test-Set).
+
+---
+
 ```
 trace_parity/         CUDA reference vs MPS, frame by frame (semantic tokens, acoustic codes)
 inject_parity/        same, but every frame replays the reference's recorded LLM hidden state and noise
