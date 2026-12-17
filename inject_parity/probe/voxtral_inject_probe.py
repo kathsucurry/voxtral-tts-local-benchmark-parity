@@ -42,14 +42,18 @@ SOURCES_ENV = "VOXTRAL_INJECT_SOURCES"
 TOP_K = 8
 GENERATION_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts_audio_generation"
 TTS_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts"
+# Stage-0 output builders: Model Runner V2 (vllm-omni's default) calls the
+# _mrv2 one, V1 the other. Both take the batch's requests as
+# model_intermediate_buffer.
+OUTPUT_METHODS = ("make_omni_output", "make_omni_output_mrv2")
 
 logger = logging.getLogger("vllm.voxtral_inject_probe")
 
-# Set by the make_omni_output wrapper before the acoustic transformer runs:
+# Set by the output builder wrapper before the acoustic transformer runs:
 # one entry per batch row, either the recorded (llm_hidden, noise) for that
 # row's step, or None past the end of the recording.
 _plan: list[tuple[torch.Tensor, torch.Tensor] | None] | None = None
-# Set by the acoustic transformer wrapper, read by the make_omni_output wrapper
+# Set by the acoustic transformer wrapper, read by the output builder wrapper
 # in the same step.
 _step_frames: dict | None = None
 _steps: defaultdict[str, int] = defaultdict(int)
@@ -199,7 +203,7 @@ def _patch_generation(module) -> None:
 
 
 def _patch_tts(module) -> None:
-    """Wrap ``VoxtralTTSForConditionalGeneration.make_omni_output`` for injection.
+    """Wrap each of ``VoxtralTTSForConditionalGeneration``'s ``OUTPUT_METHODS`` for injection.
 
     The wrapper sets ``_plan`` for the batch before the acoustic transformer
     runs, then writes one record per tagged request per injected frame.
@@ -208,71 +212,79 @@ def _patch_tts(module) -> None:
     cls = module.VoxtralTTSForConditionalGeneration
     if getattr(cls, "_inject_probe", False):
         return
-    make_omni_output = cls.make_omni_output
 
-    def injecting_make_omni_output(self, model_outputs, **kwargs):
-        """Build the stage output from recorded inputs, then write the frames.
+    def injecting(make_output):
+        """Return ``make_output`` wrapped to inject recorded inputs and write the frames."""
 
-        Changes nothing outside the ``audio_generation`` stage or when no request
-        in the batch is tagged. Each record holds the request's tags, the run it
-        replays, its step number, the frame's semantic and acoustic codes, its
-        end flag, the top semantic logits, and the largest absolute difference,
-        relative L2 error and cosine similarity between this server's own LLM
-        hidden state and the injected one. Frames past the end of the recording
-        are not written.
+        def injecting_make_output(self, model_outputs, **kwargs):
+            """Build the stage output from recorded inputs, then write the frames.
 
-        Raises RuntimeError if tagged and untagged requests share a batch, if the
-        acoustic transformer runs as a CUDA graph or did not run in Python this
-        step, or if the number of frames does not match the number of requests.
-        """
-        global _plan, _step_frames
-        if self.model_stage != "audio_generation":
-            return make_omni_output(self, model_outputs, **kwargs)
-        tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
-        if not any(tags):
-            return make_omni_output(self, model_outputs, **kwargs)
-        if None in tags:
-            raise RuntimeError("voxtral_inject_probe: untagged request batched with injected requests")
-        if getattr(self, "_cudagraph_acoustic_transformer", None) is not None:
-            raise RuntimeError(
-                "voxtral_inject_probe: the acoustic transformer runs as a CUDA graph; "
-                "set enforce_eager: true for stage 0"
-            )
-        plan = [_recorded_inputs(inject_run, prompt_id, _steps[req_id]) for _, prompt_id, inject_run, req_id in tags]
-        _plan, _step_frames = plan, None
-        try:
-            output = make_omni_output(self, model_outputs, **kwargs)
-        finally:
-            _plan = None
-        if _step_frames is None:
-            raise RuntimeError("voxtral_inject_probe: the acoustic transformer did not run in Python this step")
-        frames = _step_frames
-        if len(frames["codes"]) != len(tags):
-            raise RuntimeError(f"voxtral_inject_probe: {len(frames['codes'])} frames for {len(tags)} requests")
-        for row, (run, prompt_id, inject_run, req_id) in enumerate(tags):
-            if plan[row] is not None:
-                _write(
-                    {
-                        "run": run,
-                        "prompt_id": prompt_id,
-                        "req_id": req_id,
-                        "inject_run": inject_run,
-                        "step": _steps[req_id],
-                        "rows": len(tags),
-                        "semantic": frames["codes"][row][0],
-                        "acoustic": frames["codes"][row][1:],
-                        "end": frames["end"][row],
-                        "top_ids": frames["top_ids"][row],
-                        "top_logits": frames["top_logits"][row],
-                        "hidden_max_abs_diff": frames["hidden_max_abs_diff"][row],
-                        "hidden_rel_l2": frames["hidden_rel_l2"][row],
-                        "hidden_cosine": frames["hidden_cosine"][row],
-                    }
+            Changes nothing outside the ``audio_generation`` stage or when no
+            request in the batch is tagged. Each record holds the request's tags,
+            the run it replays, its step number, the frame's semantic and acoustic
+            codes, its end flag, the top semantic logits, and the largest absolute
+            difference, relative L2 error and cosine similarity between this
+            server's own LLM hidden state and the injected one. Frames past the
+            end of the recording are not written.
+
+            Raises RuntimeError if tagged and untagged requests share a batch, if
+            the acoustic transformer runs as a CUDA graph or did not run in Python
+            this step, or if the number of frames does not match the number of
+            requests.
+            """
+            global _plan, _step_frames
+            if self.model_stage != "audio_generation":
+                return make_output(self, model_outputs, **kwargs)
+            tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
+            if not any(tags):
+                return make_output(self, model_outputs, **kwargs)
+            if None in tags:
+                raise RuntimeError("voxtral_inject_probe: untagged request batched with injected requests")
+            if getattr(self, "_cudagraph_acoustic_transformer", None) is not None:
+                raise RuntimeError(
+                    "voxtral_inject_probe: the acoustic transformer runs as a CUDA graph; "
+                    "set enforce_eager: true for stage 0"
                 )
-            _steps[req_id] += 1
-        return output
+            plan = [
+                _recorded_inputs(inject_run, prompt_id, _steps[req_id]) for _, prompt_id, inject_run, req_id in tags
+            ]
+            _plan, _step_frames = plan, None
+            try:
+                output = make_output(self, model_outputs, **kwargs)
+            finally:
+                _plan = None
+            if _step_frames is None:
+                raise RuntimeError("voxtral_inject_probe: the acoustic transformer did not run in Python this step")
+            frames = _step_frames
+            if len(frames["codes"]) != len(tags):
+                raise RuntimeError(f"voxtral_inject_probe: {len(frames['codes'])} frames for {len(tags)} requests")
+            for row, (run, prompt_id, inject_run, req_id) in enumerate(tags):
+                if plan[row] is not None:
+                    _write(
+                        {
+                            "run": run,
+                            "prompt_id": prompt_id,
+                            "req_id": req_id,
+                            "inject_run": inject_run,
+                            "step": _steps[req_id],
+                            "rows": len(tags),
+                            "semantic": frames["codes"][row][0],
+                            "acoustic": frames["codes"][row][1:],
+                            "end": frames["end"][row],
+                            "top_ids": frames["top_ids"][row],
+                            "top_logits": frames["top_logits"][row],
+                            "hidden_max_abs_diff": frames["hidden_max_abs_diff"][row],
+                            "hidden_rel_l2": frames["hidden_rel_l2"][row],
+                            "hidden_cosine": frames["hidden_cosine"][row],
+                        }
+                    )
+                _steps[req_id] += 1
+            return output
 
-    cls.make_omni_output = injecting_make_omni_output
+        return injecting_make_output
+
+    for name in OUTPUT_METHODS:
+        setattr(cls, name, injecting(getattr(cls, name)))
     cls._inject_probe = True
     logger.warning("voxtral_inject_probe: patched %s in pid %d", cls.__name__, os.getpid())
 

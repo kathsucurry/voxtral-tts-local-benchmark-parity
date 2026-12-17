@@ -22,9 +22,7 @@ def speak(
         "voice": prompt["voice"],
         "response_format": "wav",
         "max_new_tokens": max_new_tokens,
-        # Not "seed": that runs each request alone, so B>1 would not batch.
         "extra_params": {
-            "tts_local_seed": prompt["seed"],
             "parity_run": run,
             "parity_prompt_id": prompt["id"],
         },

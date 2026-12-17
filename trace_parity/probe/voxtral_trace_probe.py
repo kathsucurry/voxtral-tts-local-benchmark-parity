@@ -32,10 +32,14 @@ TRACE_DIR_ENV = "VOXTRAL_TRACE_DIR"
 TOP_K = 8
 GENERATION_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts_audio_generation"
 TTS_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts"
+# Stage-0 output builders: Model Runner V2 (vllm-omni's default) calls the
+# _mrv2 one, V1 the other. Both take the batch's requests as
+# model_intermediate_buffer.
+OUTPUT_METHODS = ("make_omni_output", "make_omni_output_mrv2")
 
 logger = logging.getLogger("vllm.voxtral_trace_probe")
 
-# Set by the acoustic transformer wrapper, read by the make_omni_output wrapper
+# Set by the acoustic transformer wrapper, read by the output builder wrapper
 # in the same step.
 _step_frames: dict | None = None
 _steps: defaultdict[str, int] = defaultdict(int)
@@ -104,9 +108,8 @@ def _patch_generation(module) -> None:
 
     After every call, the wrapper stores the frame's codes, end-of-audio flags,
     top ``TOP_K`` semantic logits and inputs (LLM hidden state and flow-matching
-    noise) in ``_step_frames``, where the
-    ``make_omni_output`` wrapper picks them up. Patching a second time does
-    nothing.
+    noise) in ``_step_frames``, where the output builder wrapper picks them
+    up. Patching a second time does nothing.
     """
     cls = module.FlowMatchingAudioTransformer
     if getattr(cls, "_trace_probe", False):
@@ -154,14 +157,13 @@ def _patch_tts(module) -> None:
     """Patch ``VoxtralTTSForConditionalGeneration`` for seeded noise and tracing.
 
     Replaces ``_get_tts_local_generators`` and ``_make_acoustic_noise`` so noise
-    is drawn on CPU, and wraps ``make_omni_output`` to write one trace record per
-    tagged request per frame. Patching a second time does nothing.
+    is drawn on CPU, and wraps each of ``OUTPUT_METHODS`` to write one trace
+    record per tagged request per frame. Patching a second time does nothing.
     """
     cls = module.VoxtralTTSForConditionalGeneration
     if getattr(cls, "_trace_probe", False):
         return
     get_generators = cls._get_tts_local_generators
-    make_omni_output = cls.make_omni_output
 
     def cpu_generators(self, device, request_info):
         """Return the same request-keyed generators, but created on CPU.
@@ -215,70 +217,77 @@ def _patch_tts(module) -> None:
 
         return noise.to(device=input_hidden_states.device, dtype=input_hidden_states.dtype)
 
-    def traced_make_omni_output(self, model_outputs, **kwargs):
-        """Build the stage output, then write a trace record per tagged request.
+    def traced(make_output):
+        """Return ``make_output`` wrapped to write the step's trace records."""
 
-        Writes nothing outside the ``audio_generation`` stage or when no request
-        in the batch is tagged. Each record holds the request's tags, its step
-        number, the frame's semantic and acoustic codes, its end flag and the top
-        semantic logits. For a request with ``parity_record_inputs``, it also
-        holds the request's own row of the acoustic transformer's inputs
-        (``llm_hidden`` and ``noise``). Returns the original output unchanged.
+        def traced_make_output(self, model_outputs, **kwargs):
+            """Build the stage output, then write a trace record per tagged request.
 
-        Raises RuntimeError if tagged and untagged requests share a batch, if the
-        acoustic transformer did not run in Python this step, or if the number of
-        frames does not match the number of requests.
-        """
-        global _step_frames
-        _step_frames = None
-        output = make_omni_output(self, model_outputs, **kwargs)
-        if self.model_stage != "audio_generation":
+            Writes nothing outside the ``audio_generation`` stage or when no
+            request in the batch is tagged. Each record holds the request's tags,
+            its step number, the frame's semantic and acoustic codes, its end flag
+            and the top semantic logits. For a request with
+            ``parity_record_inputs``, it also holds the request's own row of the
+            acoustic transformer's inputs (``llm_hidden`` and ``noise``). Returns
+            the original output unchanged.
+
+            Raises RuntimeError if tagged and untagged requests share a batch, if
+            the acoustic transformer did not run in Python this step, or if the
+            number of frames does not match the number of requests.
+            """
+            global _step_frames
+            _step_frames = None
+            output = make_output(self, model_outputs, **kwargs)
+            if self.model_stage != "audio_generation":
+                return output
+            tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
+            if not any(tags):
+                return output
+            if None in tags:
+                raise RuntimeError("voxtral_trace_probe: untagged request batched with traced requests")
+            if _step_frames is None:
+                raise RuntimeError(
+                    "voxtral_trace_probe: the acoustic transformer ran outside Python "
+                    "(CUDA graph?); set enforce_eager: true for stage 0"
+                )
+            frames = _step_frames
+            if len(frames["codes"]) != len(tags):
+                raise RuntimeError(
+                    f"voxtral_trace_probe: {len(frames['codes'])} frames for {len(tags)} requests"
+                )
+
+            if frames["noise"] is None:
+                raise RuntimeError("voxtral_trace_probe: traced requests need extra_params.tts_local_seed")
+            if any(record_inputs for *_, record_inputs in tags):
+                hidden = frames["llm_hidden"].cpu().tolist()
+                noise = frames["noise"].cpu().tolist()
+
+            for row, (run, prompt_id, req_id, record_inputs) in enumerate(tags):
+                record = {
+                    "run": run,
+                    "prompt_id": prompt_id,
+                    "req_id": req_id,
+                    "step": _steps[req_id],
+                    "rows": len(tags),
+                    "semantic": frames["codes"][row][0],
+                    "acoustic": frames["codes"][row][1:],
+                    "end": frames["end"][row],
+                    "top_ids": frames["top_ids"][row],
+                    "top_logits": frames["top_logits"][row],
+                }
+                if record_inputs:
+                    record["noise"] = noise[row]
+                    record["llm_hidden"] = hidden[row]
+                _write(record)
+                _steps[req_id] += 1
             return output
-        tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
-        if not any(tags):
-            return output
-        if None in tags:
-            raise RuntimeError("voxtral_trace_probe: untagged request batched with traced requests")
-        if _step_frames is None:
-            raise RuntimeError(
-                "voxtral_trace_probe: the acoustic transformer ran outside Python "
-                "(CUDA graph?); set enforce_eager: true for stage 0"
-            )
-        frames = _step_frames
-        if len(frames["codes"]) != len(tags):
-            raise RuntimeError(
-                f"voxtral_trace_probe: {len(frames['codes'])} frames for {len(tags)} requests"
-            )
 
-        if frames["noise"] is None:
-            raise RuntimeError("voxtral_trace_probe: traced requests need extra_params.tts_local_seed")
-        if any(record_inputs for *_, record_inputs in tags):
-            hidden = frames["llm_hidden"].cpu().tolist()
-            noise = frames["noise"].cpu().tolist()
-
-        for row, (run, prompt_id, req_id, record_inputs) in enumerate(tags):
-            record = {
-                "run": run,
-                "prompt_id": prompt_id,
-                "req_id": req_id,
-                "step": _steps[req_id],
-                "rows": len(tags),
-                "semantic": frames["codes"][row][0],
-                "acoustic": frames["codes"][row][1:],
-                "end": frames["end"][row],
-                "top_ids": frames["top_ids"][row],
-                "top_logits": frames["top_logits"][row],
-            }
-            if record_inputs:
-                record["noise"] = noise[row]
-                record["llm_hidden"] = hidden[row]
-            _write(record)
-            _steps[req_id] += 1
-        return output
+        return traced_make_output
 
     cls._get_tts_local_generators = cpu_generators
     cls._make_acoustic_noise = cpu_noise
-    cls.make_omni_output = traced_make_omni_output
+    for name in OUTPUT_METHODS:
+        setattr(cls, name, traced(getattr(cls, name)))
     cls._trace_probe = True
     logger.warning("voxtral_trace_probe: patched %s in pid %d", cls.__name__, os.getpid())
 

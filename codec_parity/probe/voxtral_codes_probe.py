@@ -42,12 +42,16 @@ SOURCES_ENV = "VOXTRAL_CODES_SOURCES"
 CODEC_DTYPE_ENV = "VOXTRAL_CODEC_DTYPE"
 GENERATION_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts_audio_generation"
 TTS_MODULE = "vllm_omni.model_executor.models.voxtral_tts.voxtral_tts"
+# Stage-0 output builders: Model Runner V2 (vllm-omni's default) calls the
+# _mrv2 one, V1 the other. Both take the batch's requests as
+# model_intermediate_buffer.
+OUTPUT_METHODS = ("make_omni_output", "make_omni_output_mrv2")
 
 logger = logging.getLogger("vllm.voxtral_codes_probe")
 
 # Plan entry meaning "end this request on this step".
 _END = "end"
-# Set by the make_omni_output wrapper before the acoustic transformer runs: one
+# Set by the output builder wrapper before the acoustic transformer runs: one
 # entry per batch row, either None (untagged: leave the frame alone), _END, or
 # the recorded codes for that row's step.
 _plan: list[torch.Tensor | str | None] | None = None
@@ -171,7 +175,7 @@ def _patch_generation(module) -> None:
 
 
 def _patch_tts(module) -> None:
-    """Wrap ``VoxtralTTSForConditionalGeneration.make_omni_output`` to plan each step.
+    """Wrap each of ``VoxtralTTSForConditionalGeneration``'s ``OUTPUT_METHODS`` to plan each step.
 
     The wrapper sets ``_plan`` for the batch before the acoustic transformer
     runs and advances each tagged request's step afterwards. With
@@ -181,40 +185,45 @@ def _patch_tts(module) -> None:
     cls = module.VoxtralTTSForConditionalGeneration
     if getattr(cls, "_codes_probe", False):
         return
-    make_omni_output = cls.make_omni_output
 
-    def replaying_make_omni_output(self, model_outputs, **kwargs):
-        """Build the stage output with each tagged request's recorded codes.
+    def replaying(make_output):
+        """Return ``make_output`` wrapped to emit each tagged request's recorded codes."""
 
-        Changes nothing outside the ``audio_generation`` stage or when no request
-        in the batch is tagged. Raises RuntimeError if the acoustic transformer
-        runs as a CUDA graph or did not run in Python this step.
-        """
-        global _plan, _applied
-        if self.model_stage != "audio_generation":
-            return make_omni_output(self, model_outputs, **kwargs)
-        tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
-        if not any(tags):
-            return make_omni_output(self, model_outputs, **kwargs)
-        if getattr(self, "_cudagraph_acoustic_transformer", None) is not None:
-            raise RuntimeError(
-                "voxtral_codes_probe: the acoustic transformer runs as a CUDA graph; "
-                "set enforce_eager: true for stage 0"
-            )
-        _plan = [None if tag is None else _recorded_codes(tag[0], tag[1], _steps[tag[2]]) for tag in tags]
-        _applied = False
-        try:
-            output = make_omni_output(self, model_outputs, **kwargs)
-        finally:
-            _plan = None
-        if not _applied:
-            raise RuntimeError("voxtral_codes_probe: the acoustic transformer did not run in Python this step")
-        for tag in tags:
-            if tag is not None:
-                _steps[tag[2]] += 1
-        return output
+        def replaying_make_output(self, model_outputs, **kwargs):
+            """Build the stage output with each tagged request's recorded codes.
 
-    cls.make_omni_output = replaying_make_omni_output
+            Changes nothing outside the ``audio_generation`` stage or when no
+            request in the batch is tagged. Raises RuntimeError if the acoustic
+            transformer runs as a CUDA graph or did not run in Python this step.
+            """
+            global _plan, _applied
+            if self.model_stage != "audio_generation":
+                return make_output(self, model_outputs, **kwargs)
+            tags = [_tag(info) for info in kwargs.get("model_intermediate_buffer") or []]
+            if not any(tags):
+                return make_output(self, model_outputs, **kwargs)
+            if getattr(self, "_cudagraph_acoustic_transformer", None) is not None:
+                raise RuntimeError(
+                    "voxtral_codes_probe: the acoustic transformer runs as a CUDA graph; "
+                    "set enforce_eager: true for stage 0"
+                )
+            _plan = [None if tag is None else _recorded_codes(tag[0], tag[1], _steps[tag[2]]) for tag in tags]
+            _applied = False
+            try:
+                output = make_output(self, model_outputs, **kwargs)
+            finally:
+                _plan = None
+            if not _applied:
+                raise RuntimeError("voxtral_codes_probe: the acoustic transformer did not run in Python this step")
+            for tag in tags:
+                if tag is not None:
+                    _steps[tag[2]] += 1
+            return output
+
+        return replaying_make_output
+
+    for name in OUTPUT_METHODS:
+        setattr(cls, name, replaying(getattr(cls, name)))
 
     if os.environ.get(CODEC_DTYPE_ENV) == "float32":
         load_weights = cls.load_weights
